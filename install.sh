@@ -88,7 +88,7 @@ systemctl enable --now ssh  >/dev/null 2>&1 || true
 
 cat > /etc/profile.d/zz-serverquest.sh <<'PF'
 alias q=quest
-complete -W "misi hint cek jawab peta daftar pilih belajar catatan bantuan" quest q 2>/dev/null
+complete -W "misi hint cek jawab peta daftar pilih belajar catatan sertifikat bantuan" quest q 2>/dev/null
 if [ -n "$PS1" ] && [ -z "$SQ_SHOWN" ] && [ "$(id -un)" = "$(cat /var/lib/serverquest/player 2>/dev/null)" ]; then
   export SQ_SHOWN=1
   printf '\e[36m'; cat /opt/serverquest/banner.txt; printf '\e[0m'

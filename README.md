@@ -114,6 +114,7 @@ Dasbor muncul otomatis saat login.
 | `quest pilih 2.3` | pindah ke quest lain (di zona yang sudah terbuka) |
 | `quest belajar 1.4` | baca ulang pelajaran quest mana pun |
 | `quest catatan` | buku contekan pribadimu (`~/CATATAN-SAKTI.md`) |
+| `quest sertifikat "Nama"` | sertifikat tamat (terbuka setelah 50 quest), dicetak ke `~/SERTIFIKAT-SERVER-QUEST.html` |
 
 Singkatan: `q` = `quest`, misalnya `q cek`, `q hint`.
 

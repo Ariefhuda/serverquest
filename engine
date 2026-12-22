@@ -130,7 +130,8 @@ cmd_dashboard() {
   local q; q=$(current_q)
   if [ -z "$q" ]; then
     echo; echo " ${G}${BO}Semua quest selesai! Kamu Sysadmin Sejati. 👑${N}"
-    echo " Lihat ${BO}quest catatan${N} untuk buku catatanmu."; echo; return
+    echo " Lihat ${BO}quest catatan${N} untuk buku catatanmu."
+    echo " Ambil sertifikatmu: ${BO}quest sertifikat${N} 📜"; echo; return
   fi
   ensure_started "$q"
   show_task_short "$q"
@@ -282,6 +283,7 @@ complete_q() {
 }
 
 finale() {
+  [ -s "$ST/finished" ] || date +%s > "$ST/finished"
   echo
   echo "${Y}${BO}"
   cat <<'EOF'
@@ -300,7 +302,9 @@ EOF
   echo "  log, jaringan, SSH, nginx, deploy app, database, backup,"
   echo "  Docker, scripting, cron, hardening, dan menangani insiden."
   echo
-  echo "  Siap magang di PSI. Semangat! 🚀"
+  echo "  Siap terjun ke dunia server sungguhan. Semangat! 🚀"
+  echo
+  echo "  📜 Ambil sertifikatmu:  ${BO}quest sertifikat \"Nama Lengkapmu\"${N}"
 }
 
 cmd_cek() {
@@ -449,6 +453,129 @@ cmd_catatan() {
   echo "   Baca dengan: ${BO}less ~/CATATAN-SAKTI.md${N}  (q untuk keluar)"
 }
 
+# ───────────── sertifikat ─────────────
+tgl_id() { # epoch → "22 Desember 2026"
+  local b=(Januari Februari Maret April Mei Juni Juli Agustus September Oktober November Desember)
+  echo "$(date -d "@$1" +%-d) ${b[$(( $(date -d "@$1" +%-m) - 1 ))]} $(date -d "@$1" +%Y)"
+}
+html_esc() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g' <<<"$1"; }
+
+cert_name() {
+  local n g
+  n=$(cat "$ST/name" 2>/dev/null)
+  if [ -z "$n" ]; then
+    g=$(getent passwd "$P" | cut -d: -f5 | cut -d, -f1)
+    [ -n "$g" ] && [ "$g" != "Petualang Server Quest" ] && n=$g
+  fi
+  echo "${n:-$P}"
+}
+
+cmd_sertifikat() {
+  local tot=${#ALLQ[@]} d; d=$(total_done)
+  if [ "$d" -lt "$tot" ]; then
+    title "📜 Sertifikat Server Quest"
+    echo " Sertifikat terbuka setelah SEMUA quest selesai."
+    echo " Progres: $(bar "$d" "$tot" 20) $d/$tot"
+    echo " Sisa ${BO}$((tot - d))${N} quest lagi. Gas terus! 💪"; echo; return
+  fi
+  if [ -n "${1:-}" ]; then
+    local nm; nm=$(printf '%s' "$*" | tr -d '\000-\037' | cut -c1-60)
+    printf '%s\n' "$nm" > "$ST/name"
+  fi
+  local name start end days zl out
+  name=$(cert_name)
+  start=$(stat -c %Y "$ST/started_${ALLQ[0]}" 2>/dev/null || stat -c %Y "$ST/done")
+  end=$(cat "$ST/finished" 2>/dev/null || stat -c %Y "$ST/done")
+  days=$(( ( $(date -d "$(date -d "@$end" +%F)" +%s) - $(date -d "$(date -d "@$start" +%F)" +%s) ) / 86400 + 1 ))
+  zl=""; local z; for z in "${ZONES[@]}"; do zl+="${zl:+ · }${ZNAME[$z]}"; done
+  out="$PH/SERTIFIKAT-SERVER-QUEST.html"
+
+  echo "${Y}${BO}"
+  cat <<EOF
+   ╔════════════════════════════════════════════════╗
+   ║             S E R V E R   Q U E S T            ║
+   ║            SERTIFIKAT  PENYELESAIAN            ║
+   ╚════════════════════════════════════════════════╝
+EOF
+  echo "${N}"
+  echo "   Diberikan kepada : ${BO}${W}$name${N}"
+  echo "   Gelar            : ${M}${BO}$(rank)${N}"
+  echo "   Quest            : $d/$tot   XP: $(xp)   Zona: ${#ZONES[@]}/${#ZONES[@]}"
+  echo "   Waktu            : $(tgl_id "$start") – $(tgl_id "$end") ($days hari)"
+  echo
+
+  local en; en=$(html_esc "$name")
+  put_p "$out" 644 <<HTML
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<title>Sertifikat Server Quest — $en</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400&display=swap" rel="stylesheet">
+<style>
+@page{size:A4 landscape;margin:0}
+*{box-sizing:border-box}
+html,body{margin:0;background:#e9e6de}
+body{font-family:'IBM Plex Sans',system-ui,sans-serif;color:#1a1a1a;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.mono{font-family:'IBM Plex Mono',ui-monospace,monospace}
+.serif{font-family:'Fraunces',Georgia,serif}
+.page{width:297mm;height:210mm;margin:24px auto;padding:7mm;background:#fbfaf6;box-shadow:0 2px 12px rgba(0,0,0,.12)}
+.f1{height:100%;border:2px solid #1f6f5c;padding:6px}
+.f2{height:100%;border:1px solid #c9c2b2;padding:38px 64px 34px;display:flex;flex-direction:column;align-items:center;text-align:center}
+.brand{font-size:14px;font-weight:600;letter-spacing:.32em;color:#1f6f5c}
+h1{margin:18px 0 0;font-weight:600;font-size:46px;color:#14213d}
+.to{margin:20px 0 0;font-size:16px;color:#555048}
+.name{margin:8px 0 0;font-weight:500;font-size:52px;line-height:1.15}
+.rule{width:420px;height:1px;background:#c9c2b2;margin-top:10px}
+.desc{margin:18px 0 0;max-width:760px;font-size:17px;line-height:1.6;color:#333;text-wrap:balance}
+.rank{margin-top:14px;padding:10px 26px;border:1.5px solid #1f6f5c;border-radius:4px;font-weight:600;font-size:22px;letter-spacing:.18em;color:#1f6f5c}
+.stats{margin-top:22px;display:grid;grid-template-columns:repeat(4,1fr);width:760px;border-top:1px solid #d9d3c4;border-bottom:1px solid #d9d3c4}
+.stats div{padding:12px 8px}.stats div+div{border-left:1px solid #d9d3c4}
+.stats b{display:block;font-family:'IBM Plex Mono',monospace;font-size:24px;color:#14213d}
+.stats span{font-size:13px;color:#5e584e}
+.zones{margin:14px 0 0;max-width:860px;font-size:12px;line-height:1.7;color:#5e584e;text-wrap:balance}
+.foot{margin-top:auto;width:100%;display:flex;justify-content:space-between;align-items:flex-end;text-align:left}
+.term{font-size:13px;line-height:1.6;color:#333}.term i{font-style:normal;color:#1f6f5c}
+.sign{text-align:center;min-width:260px}.sign hr{border:0;height:1px;background:#8a8374;margin:8px 0 6px}
+.sign small{display:block;font-size:12px;color:#5e584e}
+.tip{text-align:center;font-size:13px;color:#555;margin:0 0 24px}
+@media print{html,body{background:#fbfaf6}.page{margin:0;box-shadow:none}.tip{display:none}}
+</style></head><body>
+<div class="page"><div class="f1"><div class="f2">
+<div class="brand mono">⚔ SERVER QUEST ⚔</div>
+<h1 class="serif">Sertifikat Penyelesaian</h1>
+<p class="to">Dengan bangga diberikan kepada</p>
+<p class="name serif">$en</p>
+<div class="rule"></div>
+<p class="desc">telah menaklukkan seluruh <b>${#ZONES[@]} zona</b> dan <b>$tot quest</b> Server Quest, petualangan belajar Linux dan sysadmin di terminal, dari navigasi file sampai deploy web, database, Docker, dan hardening server, dan meraih gelar</p>
+<div class="rank mono">♛ $(html_esc "$(rank)")</div>
+<div class="stats">
+<div><b>$d/$tot</b><span>quest selesai</span></div>
+<div><b>$(xp)</b><span>XP terkumpul</span></div>
+<div><b>${#ZONES[@]}/${#ZONES[@]}</b><span>zona ditaklukkan</span></div>
+<div><b>$days hari</b><span>$(tgl_id "$start") – $(tgl_id "$end")</span></div>
+</div>
+<p class="zones mono">$(html_esc "$zl")</p>
+<div class="foot">
+<div class="term mono"><div><i>$(html_esc "$P")@$(html_esc "$(hostname)")</i>:~\$ quest</div><div>Progres ████████████ $d/$tot (100%)</div></div>
+<div class="sign"><div>$(tgl_id "$end")</div><hr><small>Diverifikasi otomatis oleh mesin Server Quest</small><small class="mono">github.com/Ariefhuda/serverquest</small></div>
+</div>
+</div></div></div>
+<p class="tip">Simpan sebagai PDF: tekan Ctrl+P (⌘P di Mac) → "Save as PDF", orientasi Landscape.</p>
+</body></html>
+HTML
+
+  echo " 📜 Sertifikat versi cetak sudah dibuat:"
+  echo "    ${BO}~/SERTIFIKAT-SERVER-QUEST.html${N}"
+  echo
+  echo " Ambil ke laptopmu (jalankan di laptop, bukan di server):"
+  echo "    ${BO}scp $P@IP-SERVER:SERTIFIKAT-SERVER-QUEST.html .${N}"
+  echo " Lalu buka di browser → Ctrl+P → Save as PDF."
+  if [ ! -s "$ST/name" ] && [ "$name" = "$P" ]; then
+    echo
+    echo " ${D}Mau pakai nama lengkap? ${N}${BO}quest sertifikat \"Nama Lengkapmu\"${N}"
+  fi
+  echo
+}
+
 cmd_bantuan() {
   title "❓ Perintah Server Quest"
   cat <<EOF
@@ -462,6 +589,7 @@ cmd_bantuan() {
  ${BO}quest pilih 2.3${N}     pindah ke quest lain (zona terbuka)
  ${BO}quest belajar 1.4${N}   baca ulang pelajaran quest mana pun
  ${BO}quest catatan${N}       buku contekan pribadimu
+ ${BO}quest sertifikat${N}    sertifikat tamat (setelah 50 quest)
 
  ${D}Singkatan: q = quest. Contoh: q cek, q hint${N}
 
@@ -496,6 +624,7 @@ case "${1:-}" in
   daftar|list|l)     cmd_daftar ;;
   pilih|go)          cmd_pilih "${2:-}" ;;
   catatan|notes)     cmd_catatan ;;
+  sertifikat|cert)   shift; cmd_sertifikat "$@" ;;
   bantuan|help|-h|--help) cmd_bantuan ;;
   --build-world)     cmd_build_world ;;
   *) echo "Perintah tidak dikenal: $1"; cmd_bantuan ;;
