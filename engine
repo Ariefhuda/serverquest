@@ -1,0 +1,502 @@
+#!/usr/bin/env bash
+# ╔══════════════════════════════════════════════╗
+# ║  SERVER QUEST — mesin game belajar CLI       ║
+# ╚══════════════════════════════════════════════╝
+# Dijalankan sebagai root lewat `sudo` oleh perintah `quest`.
+
+SQ=/opt/serverquest
+VAR=/var/lib/serverquest
+TARGET_DATE=""
+# Target opsional: isi SQ_TARGET="YYYY-MM-DD" di /etc/serverquest.conf
+[ -r /etc/serverquest.conf ] && . /etc/serverquest.conf
+TARGET_DATE=${SQ_TARGET:-$TARGET_DATE}
+W_=56   # lebar tampilan (ramah layar HP)
+
+P=${QUEST_PLAYER:-${SUDO_USER:-}}
+if [ -z "$P" ] || [ "$P" = root ]; then P=$(cat "$VAR/player" 2>/dev/null); fi
+PH=$(getent passwd "$P" | cut -d: -f6)
+ST=$VAR/state
+mkdir -p "$ST" "$VAR/flags"; touch "$ST/done"
+[ -s "$ST/xp" ] || echo 0 > "$ST/xp"
+
+# shellcheck source=/dev/null
+. "$SQ/lib.sh"
+
+declare -A ZNAME ZQ ZRANK ZICON ZDESC
+for f in "$SQ"/zones/*.sh; do . "$f"; done
+mapfile -t ZONES < <(printf '%s\n' "${!ZNAME[@]}" | sort -n)
+ALLQ=(); for z in "${ZONES[@]}"; do for q in ${ZQ[$z]}; do ALLQ+=("$q"); done; done
+
+# ───────────── utilitas ─────────────
+line() { printf '%s' "${D}"; printf '─%.0s' $(seq 1 "$W_"); printf '%s\n' "${N}"; }
+dline() { printf '%s' "${C}"; printf '═%.0s' $(seq 1 "$W_"); printf '%s\n' "${N}"; }
+title() { echo; dline; printf '%s  %s%s\n' "${BO}${C}" "$1" "${N}"; dline; }
+section() { echo; printf '%s%s%s\n' "${BO}${Y}" "$1" "${N}"; }
+
+is_done() { grep -qx "$1" "$ST/done"; }
+zone_of() { echo "${1%%.*}"; }
+zone_total() { local a=(${ZQ[$1]}); echo "${#a[@]}"; }
+zone_done() { local n=0 q; for q in ${ZQ[$1]}; do is_done "$q" && n=$((n+1)); done; echo $n; }
+zone_complete() { [ "$(zone_done "$1")" -eq "$(zone_total "$1")" ]; }
+zone_unlocked() { [ "$1" -eq "${ZONES[0]}" ] && return 0; zone_complete $(( $1 - 1 )); }
+total_done() { grep -c . "$ST/done"; }
+xp() { cat "$ST/xp"; }
+q_exists() { local q; for q in "${ALLQ[@]}"; do [ "$q" = "$1" ] && return 0; done; return 1; }
+q_unlocked() { zone_unlocked "$(zone_of "$1")"; }
+
+rank() {
+  local r="Pendatang Baru" z
+  for z in "${ZONES[@]}"; do zone_complete "$z" && r=${ZRANK[$z]}; done
+  echo "$r"
+}
+
+current_q() {
+  local f q
+  f=$(cat "$ST/focus" 2>/dev/null)
+  if [ -n "$f" ] && q_exists "$f" && ! is_done "$f" && q_unlocked "$f"; then echo "$f"; return; fi
+  for q in "${ALLQ[@]}"; do
+    if ! is_done "$q" && q_unlocked "$q"; then echo "$q"; return; fi
+  done
+  echo ""
+}
+
+load_q() {
+  unset -f story lesson task check answer world on_start debrief 2>/dev/null
+  TITLE=""; XP=10; TYPE=cek; HINTS=(); CHEAT=()
+  local fn="q_${1//./_}"
+  if ! declare -F "$fn" >/dev/null; then echo "${R}Quest $1 tidak ada.${N}"; exit 1; fi
+  "$fn"
+}
+
+ensure_started() {
+  local q=$1
+  [ -f "$ST/started_$q" ] && return
+  load_q "$q"
+  if declare -F on_start >/dev/null; then on_start >/dev/null 2>&1; fi
+  touch "$ST/started_$q"
+}
+
+bar() { # bar sekarang total lebar
+  local cur=$1 tot=$2 w=${3:-20} f e
+  [ "$tot" -eq 0 ] && tot=1
+  f=$(( cur * w / tot )); e=$(( w - f ))
+  printf '%s' "$G"; [ $f -gt 0 ] && printf '█%.0s' $(seq 1 $f)
+  printf '%s' "$D"; [ $e -gt 0 ] && printf '░%.0s' $(seq 1 $e); printf '%s' "$N"
+}
+
+days_left() {
+  local now t
+  [ -n "$TARGET_DATE" ] || return 0
+  now=$(date +%s); t=$(date -d "$TARGET_DATE" +%s)
+  echo $(( (t - now + 86399) / 86400 ))
+}
+
+header() {
+  local d tot pct dl rem per
+  d=$(total_done); tot=${#ALLQ[@]}; pct=$(( d * 100 / tot ))
+  dl=$(days_left); rem=$(( tot - d ))
+  echo
+  printf '%s╭%s╮%s\n' "$C" "$(printf '─%.0s' $(seq 1 $((W_-2))))" "$N"
+  printf '%s│%s %s⚔  SERVER QUEST%s  %s· petualangan sysadmin ·%s\n' "$C" "$N" "$BO$W" "$N" "$D" "$N"
+  printf '%s╰%s╯%s\n' "$C" "$(printf '─%.0s' $(seq 1 $((W_-2))))" "$N"
+  printf ' Petualang : %s%s%s\n' "$BO" "$P" "$N"
+  printf ' Gelar     : %s%s%s\n' "$M$BO" "$(rank)" "$N"
+  printf ' XP        : %s%s%s\n' "$Y$BO" "$(xp)" "$N"
+  printf ' Progres   : %s %s/%s (%s%%)\n' "$(bar "$d" "$tot" 20)" "$d" "$tot" "$pct"
+  if [ "$rem" -gt 0 ] && [ -n "$dl" ]; then
+    local tl; tl=$(date -d "$TARGET_DATE" '+%-d %b %Y')
+    if [ "$dl" -gt 0 ]; then
+      per=$(( (rem + dl - 1) / dl ))
+      printf ' Target    : %s → sisa %s%s hari%s, ±%s quest/hari\n' "$tl" "$BO" "$dl" "$N" "$per"
+    else
+      printf ' Target    : %s%s sudah lewat — gas terus!%s\n' "$Y" "$tl" "$N"
+    fi
+  fi
+}
+
+# ───────────── tampilan ─────────────
+show_task_short() {
+  local q=$1
+  load_q "$q"
+  local z; z=$(zone_of "$q")
+  section "📍 Zona $z · ${ZNAME[$z]}"
+  printf ' %s▶ Quest %s — %s%s  %s(+%s XP)%s\n' "$BO$W" "$q" "$TITLE" "$N" "$Y" "$XP" "$N"
+  echo
+  task | sed 's/^/   /'
+}
+
+cmd_dashboard() {
+  header
+  local q; q=$(current_q)
+  if [ -z "$q" ]; then
+    echo; echo " ${G}${BO}Semua quest selesai! Kamu Sysadmin Sejati. 👑${N}"
+    echo " Lihat ${BO}quest catatan${N} untuk buku catatanmu."; echo; return
+  fi
+  ensure_started "$q"
+  show_task_short "$q"
+  echo
+  line
+  echo " ${BO}quest misi${N}   cerita + pelajaran lengkap  ${D}← mulai di sini${N}"
+  echo " ${BO}quest hint${N}   minta petunjuk"
+  load_q "$q"
+  if [ "$TYPE" = cek ]; then
+    echo " ${BO}quest cek${N}    periksa apakah tugas sudah beres"
+  else
+    echo " ${BO}quest jawab ${D}<jawaban>${N}  kirim flag/jawaban"
+  fi
+  echo " ${BO}quest peta${N}   peta dunia   ${BO}quest bantuan${N}  semua perintah"
+  echo
+}
+
+cmd_misi() {
+  local q=${1:-$(current_q)}
+  [ -z "$q" ] && { echo "Semua quest sudah selesai! 🎉"; return; }
+  q_exists "$q" || { echo "${R}Quest $q tidak ada.${N}"; return 1; }
+  q_unlocked "$q" || { echo "${R}🔒 Zona $(zone_of "$q") masih terkunci.${N} Selesaikan zona sebelumnya dulu."; return 1; }
+  is_done "$q" || ensure_started "$q"
+  load_q "$q"
+  local z; z=$(zone_of "$q")
+  title "Quest $q · $TITLE"
+  printf ' %sZona %s — %s%s   %s+%s XP%s' "$D" "$z" "${ZNAME[$z]}" "$N" "$Y" "$XP" "$N"
+  is_done "$q" && printf '   %s✓ selesai%s' "$G" "$N"
+  echo
+  section "📜 CERITA"
+  story | sed "s/^/ ${I}/; s/\$/${N}/"
+  section "📖 PELAJARAN"
+  lesson | sed 's/^/ /'
+  section "🎯 TUGAS"
+  task | sed 's/^/ /'
+  echo
+  line
+  if [ "$TYPE" = cek ]; then
+    echo " Kalau sudah beres → ${BO}${G}quest cek${N}"
+  else
+    echo " Kirim jawaban → ${BO}${G}quest jawab ${N}${D}<jawaban>${N}"
+  fi
+  echo " Buntu? → ${BO}quest hint${N}  ${D}(petunjuk bertahap, tanpa penalti)${N}"
+  echo
+}
+
+cmd_belajar() {
+  local q=${1:-$(current_q)}
+  q_exists "$q" || { echo "Quest $q tidak ada."; return 1; }
+  q_unlocked "$q" || { echo "🔒 Masih terkunci."; return 1; }
+  load_q "$q"
+  title "📖 Pelajaran $q · $TITLE"
+  lesson | sed 's/^/ /'
+  if [ ${#CHEAT[@]} -gt 0 ]; then
+    section "🧾 Contekan"
+    printf '%s\n' "${CHEAT[@]}" | sed "s/^/  ${C}/; s/\$/${N}/"
+  fi
+  echo
+}
+
+cmd_hint() {
+  local q; q=$(current_q)
+  [ -z "$q" ] && { echo "Tidak ada quest aktif."; return; }
+  load_q "$q"
+  local hf="$ST/hint_$q" n
+  n=$(cat "$hf" 2>/dev/null || echo 0)
+  local tot=${#HINTS[@]}
+  if [ "$n" -lt "$tot" ]; then n=$((n+1)); echo "$n" > "$hf"; fi
+  title "💡 Petunjuk Quest $q ($n/$tot)"
+  local i
+  for ((i=0; i<n; i++)); do
+    printf ' %s%d.%s %s\n' "$Y$BO" $((i+1)) "$N" "${HINTS[$i]}"
+  done
+  echo
+  if [ "$n" -lt "$tot" ]; then
+    echo " ${D}Masih buntu? Ketik ${N}${BO}quest hint${N}${D} lagi untuk petunjuk berikutnya.${N}"
+  else
+    echo " ${D}Ini petunjuk terakhir. Kamu pasti bisa!${N}"
+  fi
+  echo
+}
+
+regen_catatan() {
+  local out="$PH/CATATAN-SAKTI.md" z q
+  {
+    echo "# 📒 Catatan Sakti — Server Quest"
+    echo
+    echo "Buku contekan yang tumbuh setiap kamu menyelesaikan quest."
+    echo "Baca ulang sebelum magang! (Dibuat otomatis oleh \`quest\`)"
+    for z in "${ZONES[@]}"; do
+      local any=0
+      for q in ${ZQ[$z]}; do is_done "$q" && any=1; done
+      [ $any -eq 0 ] && continue
+      echo; echo "## Zona $z — ${ZNAME[$z]}"
+      for q in ${ZQ[$z]}; do
+        is_done "$q" || continue
+        load_q "$q"
+        echo; echo "### $q · $TITLE"; echo '```bash'
+        printf '%s\n' "${CHEAT[@]}"
+        echo '```'
+      done
+    done
+  } > "$out"
+  chown "$P:$P" "$out"
+}
+
+complete_q() {
+  local q=$1 z oldrank
+  oldrank=$(rank)
+  load_q "$q"
+  echo "$q" >> "$ST/done"
+  echo $(( $(xp) + XP )) > "$ST/xp"
+  rm -f "$ST/focus"
+  z=$(zone_of "$q")
+  echo
+  printf '%s' "$G$BO"
+  echo "  ★ ★ ★  QUEST SELESAI!  ★ ★ ★"
+  printf '%s' "$N"
+  echo "  ${W}$q · $TITLE${N}   ${Y}+$XP XP${N}  (total $(xp))"
+  if declare -F debrief >/dev/null; then
+    section "🧠 Yang barusan kamu kuasai"
+    debrief | sed 's/^/ /'
+  fi
+  regen_catatan
+  echo
+  echo " ${D}📒 Contekan quest ini sudah ditambahkan ke ~/CATATAN-SAKTI.md${N}"
+  if zone_complete "$z"; then
+    echo
+    dline
+    echo "  ${BO}${M}🏆 ZONA $z — ${ZNAME[$z]} TAKLUK!${N}"
+    echo "  Gelar baru: ${BO}${Y}${ZRANK[$z]}${N}"
+    local nz=$((z+1))
+    if [ -n "${ZNAME[$nz]:-}" ]; then
+      echo "  🔓 Zona $nz terbuka: ${BO}${ZNAME[$nz]}${N}"
+    fi
+    dline
+  fi
+  local nq; nq=$(current_q)
+  if [ -n "$nq" ]; then
+    load_q "$nq"
+    echo
+    echo " Berikutnya: ${BO}Quest $nq — $TITLE${N}"
+    echo " Ketik ${BO}${G}quest${N} untuk lanjut."
+  else
+    finale
+  fi
+  echo
+  : "$oldrank"
+}
+
+finale() {
+  echo
+  echo "${Y}${BO}"
+  cat <<'EOF'
+     ╔═══════════════════════════════════════╗
+     ║   👑  SELURUH DUNIA TELAH TAKLUK  👑   ║
+     ║                                       ║
+     ║        SERTIFIKAT SYSADMIN SEJATI     ║
+     ╚═══════════════════════════════════════╝
+EOF
+  echo "${N}"
+  echo "  Petualang : ${BO}$P${N}"
+  echo "  XP total  : ${BO}$(xp)${N}"
+  echo "  Selesai   : $(date '+%d %B %Y %H:%M')"
+  echo
+  echo "  Kamu sudah: navigasi, olah teks, izin & user, service,"
+  echo "  log, jaringan, SSH, nginx, deploy app, database, backup,"
+  echo "  Docker, scripting, cron, hardening, dan menangani insiden."
+  echo
+  echo "  Siap magang di PSI. Semangat! 🚀"
+}
+
+cmd_cek() {
+  local q; q=$(current_q)
+  [ -z "$q" ] && { echo "Semua quest sudah selesai! 🎉"; return; }
+  ensure_started "$q"
+  load_q "$q"
+  if [ "$TYPE" != cek ]; then
+    echo
+    echo " Quest $q dijawab dengan ${BO}quest jawab <jawaban>${N}, bukan quest cek."
+    echo; return
+  fi
+  title "🔍 Memeriksa Quest $q · $TITLE"
+  CHECK_FAIL=0
+  check
+  if [ "${CHECK_FAIL:-0}" -eq 0 ]; then
+    complete_q "$q"
+  else
+    echo
+    echo " ${Y}Belum lulus — perbaiki yang ✗ lalu ${BO}quest cek${N}${Y} lagi.${N}"
+    echo " ${D}Buntu? quest hint${N}"
+    echo
+  fi
+}
+
+norm() { echo "$*" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'; }
+
+cmd_jawab() {
+  local ans="$*"
+  [ -z "$ans" ] && { echo "Pakai: quest jawab <jawaban>"; return 1; }
+  ans=$(echo "$ans" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+  # Flag milik quest mana?
+  if [[ "$ans" == FLAG\{* ]]; then
+    local q
+    for q in "${ALLQ[@]}"; do
+      if [ "$(get_flag "$q")" = "$ans" ]; then
+        if is_done "$q"; then echo " Flag itu milik Quest $q yang sudah kamu selesaikan. 👍"; return; fi
+        if ! q_unlocked "$q"; then echo " Flag sah, tapi zonanya masih terkunci. 🤔"; return; fi
+        load_q "$q"
+        if [ "$TYPE" = flag ]; then complete_q "$q"; return; fi
+      fi
+    done
+    echo; echo " ${R}✗ Flag salah.${N} Pastikan disalin lengkap, termasuk FLAG{ dan }."
+    echo "   ${D}Tips: huruf besar-kecil berpengaruh.${N}"; echo; return
+  fi
+  local q; q=$(current_q)
+  [ -z "$q" ] && { echo "Tidak ada quest aktif."; return; }
+  load_q "$q"
+  if [ "$TYPE" = flag ]; then
+    echo; echo " ${R}✗ Quest ini minta FLAG{...}.${N} Cari flag-nya dulu ya."; echo; return
+  fi
+  if [ "$TYPE" = cek ]; then
+    echo; echo " Quest ini diperiksa dengan ${BO}quest cek${N}."; echo; return
+  fi
+  local a exp ok=1
+  a=$(norm "$ans")
+  while IFS= read -r exp; do
+    [ -z "$exp" ] && continue
+    [ "$a" = "$(norm "$exp")" ] && ok=0
+  done < <(answer 2>/dev/null)
+  if [ $ok -eq 0 ]; then
+    complete_q "$q"
+  else
+    echo; echo " ${R}✗ Belum tepat:${N} '$ans'"
+    echo "   ${D}Coba lagi, atau quest hint.${N}"; echo
+  fi
+}
+
+cmd_peta() {
+  local cq; cq=$(current_q)
+  local cz=""; [ -n "$cq" ] && cz=$(zone_of "$cq")
+  echo
+  echo "${C}${BO}   ┌────────────────────────────────────────────┐${N}"
+  echo "${C}${BO}   │         🗺   PETA DUNIA SERVER QUEST          │${N}"
+  echo "${C}${BO}   └────────────────────────────────────────────┘${N}"
+  echo "   ${D}mulai dari bawah, daki sampai ke Istana ↑${N}"
+  echo
+  local idx=0 z i
+  for ((i=${#ZONES[@]}-1; i>=0; i--)); do
+    z=${ZONES[$i]}
+    local pad="  "; [ $((i % 2)) -eq 0 ] && pad="            "
+    local d t col mark name extra=""
+    d=$(zone_done "$z"); t=$(zone_total "$z")
+    if zone_complete "$z"; then col=$G; mark="✓"
+    elif zone_unlocked "$z"; then col=$Y; mark="▶"
+    else col=$D; mark="🔒"; fi
+    name="${ZNAME[$z]}"
+    [ "$z" = "$cz" ] && extra="  ${R}${BO}◀ KAMU DI SINI${N}"
+    if zone_unlocked "$z"; then
+      printf '%s%s[%s] %s %s%s %s%s/%s%s%s\n' "$pad" "$col$BO" "$mark" "${ZICON[$z]}" "Z$z" " $name" "$N$D" "$d" "$t" "$N" "$extra"
+      printf '%s     %s%s%s\n' "$pad" "$D" "${ZDESC[$z]}" "$N"
+    else
+      printf '%s%s[%s] %s Z%s ??? %s(terkunci)%s\n' "$pad" "$D" "$mark" "${ZICON[$z]}" "$z" "" "$N"
+    fi
+    if [ $i -gt 0 ]; then
+      echo "                 ${D}│${N}"
+    fi
+    idx=$((idx+1))
+  done
+  echo
+  echo "   ${G}✓${N} taklukan   ${Y}▶${N} terbuka   ${D}🔒 terkunci${N}"
+  echo "   Detail quest: ${BO}quest daftar${N}"
+  echo
+}
+
+cmd_daftar() {
+  local cq; cq=$(current_q)
+  title "📋 Daftar Quest"
+  local z q
+  for z in "${ZONES[@]}"; do
+    echo
+    if zone_unlocked "$z"; then
+      printf ' %s%s Zona %s · %s%s  %s(%s/%s)%s\n' "$BO" "${ZICON[$z]}" "$z" "${ZNAME[$z]}" "$N" "$D" "$(zone_done "$z")" "$(zone_total "$z")" "$N"
+      for q in ${ZQ[$z]}; do
+        load_q "$q"
+        if is_done "$q"; then printf '   %s[✓] %-5s %s%s\n' "$G" "$q" "$TITLE" "$N"
+        elif [ "$q" = "$cq" ]; then printf '   %s[▶] %-5s %s%s %s← aktif%s\n' "$Y$BO" "$q" "$TITLE" "$N" "$R" "$N"
+        else printf '   [ ] %-5s %s\n' "$q" "$TITLE"; fi
+      done
+    else
+      printf ' %s🔒 Zona %s · %s (%s quest)%s\n' "$D" "$z" "${ZNAME[$z]}" "$(zone_total "$z")" "$N"
+    fi
+  done
+  echo
+  echo " ${D}Pindah quest dalam zona terbuka: quest pilih <nomor>${N}"
+  echo
+}
+
+cmd_pilih() {
+  local q=$1
+  q_exists "$q" || { echo "Quest '$q' tidak ada. Lihat: quest daftar"; return 1; }
+  q_unlocked "$q" || { echo "🔒 Zona itu masih terkunci."; return 1; }
+  is_done "$q" && { echo "Quest $q sudah selesai. Untuk baca ulang: quest belajar $q"; return; }
+  echo "$q" > "$ST/focus"
+  ensure_started "$q"
+  echo "Quest aktif sekarang: $q"
+  cmd_dashboard
+}
+
+cmd_catatan() {
+  regen_catatan
+  if [ "$(total_done)" -eq 0 ]; then
+    echo "Catatan masih kosong — selesaikan quest pertamamu dulu!"; return
+  fi
+  echo "📒 Catatanmu ada di: ${BO}~/CATATAN-SAKTI.md${N}"
+  echo "   Baca dengan: ${BO}less ~/CATATAN-SAKTI.md${N}  (q untuk keluar)"
+}
+
+cmd_bantuan() {
+  title "❓ Perintah Server Quest"
+  cat <<EOF
+ ${BO}quest${N}               dasbor + quest aktif
+ ${BO}quest misi${N}          cerita, pelajaran & tugas lengkap
+ ${BO}quest hint${N}          petunjuk bertahap (gratis!)
+ ${BO}quest cek${N}           periksa tugas (quest tipe praktik)
+ ${BO}quest jawab X${N}       kirim FLAG{...} atau jawaban
+ ${BO}quest peta${N}          peta dunia
+ ${BO}quest daftar${N}        semua quest & statusnya
+ ${BO}quest pilih 2.3${N}     pindah ke quest lain (zona terbuka)
+ ${BO}quest belajar 1.4${N}   baca ulang pelajaran quest mana pun
+ ${BO}quest catatan${N}       buku contekan pribadimu
+
+ ${D}Singkatan: q = quest. Contoh: q cek, q hint${N}
+
+ ${Y}Aturan main:${N}
+ • Ketik sendiri perintahnya, jangan copy-paste. Otot jari
+   juga perlu belajar.
+ • Baca pesan error! Server hampir selalu bilang salahnya.
+ • Pakai hint tanpa malu — tujuannya paham, bukan gengsi.
+EOF
+  echo
+}
+
+cmd_build_world() {
+  [ "$(id -u)" -eq 0 ] || exit 1
+  local q
+  for q in "${ALLQ[@]}"; do
+    load_q "$q"
+    if declare -F world >/dev/null; then world || echo "world $q gagal"; fi
+  done
+  chown -R "$P:$P" "$PH"
+  echo "Dunia selesai dibangun untuk $P (${#ALLQ[@]} quest)."
+}
+
+case "${1:-}" in
+  ""|dasbor|status)  cmd_dashboard ;;
+  misi|show|m)       cmd_misi "${2:-}" ;;
+  belajar|learn|b)   cmd_belajar "${2:-}" ;;
+  hint|petunjuk|h)   cmd_hint ;;
+  cek|check|c)       cmd_cek ;;
+  jawab|submit|j)    shift; cmd_jawab "$*" ;;
+  peta|map|p)        cmd_peta ;;
+  daftar|list|l)     cmd_daftar ;;
+  pilih|go)          cmd_pilih "${2:-}" ;;
+  catatan|notes)     cmd_catatan ;;
+  bantuan|help|-h|--help) cmd_bantuan ;;
+  --build-world)     cmd_build_world ;;
+  *) echo "Perintah tidak dikenal: $1"; cmd_bantuan ;;
+esac
