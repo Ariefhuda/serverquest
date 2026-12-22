@@ -66,6 +66,8 @@ multipass exec serverquest -- sudo su - petualang
 
 ### Di server Ubuntu/Debian yang sudah ada
 
+Kalau `curl` belum ada, pasang dulu dengan `sudo apt update && sudo apt install -y curl`.
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Ariefhuda/serverquest/main/install.sh | sudo bash
 ```
